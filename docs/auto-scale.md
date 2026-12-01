@@ -54,7 +54,7 @@ helm repo add auki https://charts.aukiverse.com
 helm repo update
 ```
 
-4. Node registration secrets for each ordinal you may scale to (`REG_SECRET`, `SECP256K1_PRIVHEX`) via chart `secretPool` (see [deployment.md](deployment.md) and the chart README). Chart defaults: `replicaCount: 0`, `secretPool.size: 0`. With the secret pool enabled, leave `keda.maxReplicaCount: 0` to use `secretPool.size` as the max, or set max explicitly (≤ pool size).
+4. Node registration secrets for each ordinal you may scale to (`REG_SECRET`, `SECP256K1_PRIVHEX`) via chart `secretPool` (see [deployment.md](deployment.md) and the chart README). Chart defaults: `replicaCount: 0`, `secretPool.size: 0`. Set `keda.maxReplicaCount` to the same value as `secretPool.size`.
 
 5. DMS reachable from the cluster (`https://dms.auki.network/v1/metrics`). Mint an org SA PAT and store it as `DMS_TOKEN` on a Secret KEDA can read.
 
@@ -85,13 +85,11 @@ keda:
   dmsMetricsUrl: https://dms.auki.network/v1/metrics
   mode: dedicated
   minReplicaCount: 0
-  maxReplicaCount: 0
+  maxReplicaCount: 3
   metricsTokenSecret:
     name: reconstruction-server-std-0
     key: DMS_TOKEN
 ```
-
-(`maxReplicaCount: 0` → KEDA max becomes `secretPool.size` = 3.)
 
 Create secrets before install (one per ordinal you may scale to). Include `DMS_TOKEN` on the secret named in `keda.metricsTokenSecret.name`:
 
@@ -300,5 +298,5 @@ Same shared install. Ensure Workload Identity / Secret Manager bindings if you i
 
 ## Limits and follow-ups
 
-- Chart default `secretPool.size` / `keda.maxReplicaCount` are **0**; enable the pool and set `size` (max follows size when max is 0).
+- Chart default `secretPool.size` / `keda.maxReplicaCount` are **0**; set both to the same positive size when enabling the pool / KEDA.
 - Scale-from-zero cold start includes image pull + model load — model cache PVC is a separate optimization.
