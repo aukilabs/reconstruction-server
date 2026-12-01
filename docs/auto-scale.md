@@ -16,30 +16,23 @@ flowchart LR
 | KEDA | Scales pod replicas from that metric |
 | Cloud | Provisions GPU nodes when pods are Pending (Karpenter / NAP / CAS) |
 
-Helm chart: [`aukilabs/helm-charts` reconstruction-server](https://github.com/aukilabs/helm-charts/tree/main/charts/reconstruction-server) (`keda.enabled`, default **off**).
+Helm chart: [`auki/reconstruction-server`](https://github.com/aukilabs/helm-charts/tree/main/charts/reconstruction-server) on [charts.aukiverse.com](https://charts.aukiverse.com). Put all settings in **one** `values.yaml`. Autoscaling is off until you set `keda.enabled: true`.
 
 ## How metrics work
 
-Public / community pool (no token):
+Your cluster scrapes DMS for **your org’s** dedicated backlog:
 
 ```http
-GET /v1/metrics?mode=public&task_types=/reconstruction/local-refinement/v1&task_types=/reconstruction/global-refinement/v1&status=queued&status=leased&status=running
-```
-
-Dedicated / client pool (org from PAT metadata):
-
-```http
-GET /v1/metrics?mode=dedicated&task_types=...&status=queued&status=leased&status=running
+GET /v1/metrics?mode=dedicated&task_types=/reconstruction/local-refinement/v1&task_types=/reconstruction/global-refinement/v1&status=queued&status=leased&status=running
 Authorization: Bearer <org-level Zitadel SA PAT>
 ```
 
 | Rule | Behavior |
 |------|----------|
-| `mode` | Required: `public` and/or `dedicated` |
-| Public | No auth |
-| Dedicated | Bearer org SA PAT; org = introspected `auki-api-organization` |
-| Secret | Put the PAT in a Kubernetes Secret as `DMS_TOKEN` (shared by replicas of one release) |
-| KEDA trigger | `metrics-api`, `format: prometheus`, `valueLocation: dms_tasks_scale`, `targetValue: "1"` |
+| Mode | `dedicated` for a client cluster |
+| Auth | Bearer org SA PAT; org = introspected `auki-api-organization` |
+| Secret | Store the PAT in a Kubernetes Secret as `DMS_TOKEN` (same secret can hold node creds) |
+| KEDA trigger | Reads Prometheus gauge `dms_tasks_scale` (one replica per runnable task by default) |
 
 Default reconstruction `task_types`: `/reconstruction/local-refinement/v1`, `/reconstruction/global-refinement/v1`.
 
@@ -63,16 +56,11 @@ helm repo update
 
 4. Node registration secrets for each ordinal you may scale to (`REG_SECRET`, `SECP256K1_PRIVHEX`) via chart `secretPool` (see [deployment.md](deployment.md) and the chart README). `secretPool.size` must be ≥ `keda.maxReplicaCount`.
 
-5. DMS metrics URL reachable from the cluster (usually `https://dms.auki.network/v1/metrics`). For dedicated mode, mint an org SA PAT and store it as `DMS_TOKEN`.
+5. DMS reachable from the cluster (`https://dms.auki.network/v1/metrics`). Mint an org SA PAT and store it as `DMS_TOKEN` on a Secret KEDA can read.
 
-## Chart values (shared)
+## Your values.yaml
 
-| Overlay | Mode |
-|---------|------|
-| Chart `values.keda-public.yaml` | `mode=public`, no bearer |
-| Chart `values.keda-dedicated.yaml` | `mode=dedicated` + Secret `DMS_TOKEN` |
-
-Minimal dedicated example:
+Use a **single** values file for the release. Example:
 
 ```yaml
 replicaCount: 0
@@ -104,13 +92,21 @@ keda:
     key: DMS_TOKEN
 ```
 
-Install:
+Create secrets before install (one per ordinal you may scale to). Include `DMS_TOKEN` on the secret named in `keda.metricsTokenSecret.name`:
+
+```bash
+kubectl create secret generic reconstruction-server-std-0 \
+  --from-literal=REG_SECRET='...' \
+  --from-literal=SECP256K1_PRIVHEX='...' \
+  --from-literal=DMS_TOKEN='...' \
+  --namespace reconstruction
+```
+
+Install with that one file:
 
 ```bash
 helm upgrade --install reconstruction-server auki/reconstruction-server \
   -f values.yaml \
-  -f values.keda-dedicated.yaml \
-  --set keda.dmsMetricsUrl=https://dms.auki.network/v1/metrics \
   --namespace reconstruction --create-namespace
 ```
 
@@ -163,7 +159,7 @@ spec:
     cpu: "100"
 ```
 
-Chart tolerations must match the taint:
+Add matching scheduling to the **same** `values.yaml`:
 
 ```yaml
 tolerations:
@@ -174,7 +170,7 @@ tolerations:
 
 ### 2. Install KEDA + recon chart
 
-Follow **Prerequisites** and **Chart values** above. Use public or dedicated overlay.
+Follow **Prerequisites** and **Your values.yaml** above.
 
 ### 3. Prove the path
 
@@ -205,9 +201,9 @@ KEDA scales pods; **AKS Node Auto-Provisioning (NAP)** (or a GPU node pool + clu
 
 - AKS with NAP enabled, or a dedicated GPU node pool with autoscaling.
 - NVIDIA device plugin / AKS GPU support for your SKU (for example `Standard_NC*` / `Standard_ND*`).
-- Optional taint on the GPU pool; mirror it in chart `tolerations` / `nodeSelector`.
+- Optional taint on the GPU pool; mirror it in the same `values.yaml` via `tolerations` / `nodeSelector`.
 
-Example values for an AKS GPU pool label:
+Example additions for an AKS GPU pool:
 
 ```yaml
 nodeSelector:
@@ -231,7 +227,7 @@ Same as the shared section. Prefer Azure Key Vault CSI or sealed secrets for `RE
 
 ### 3. Prove the path
 
-1. Drive DMS backlog (`mode=public` or `dedicated`).
+1. Drive your org’s dedicated DMS backlog.
 2. Watch `kubectl get scaledobject,hpa,pods -n reconstruction`.
 3. Confirm NAP / node pool scales out when pods are Pending on `nvidia.com/gpu`.
 4. Confirm scale-in after cooldown when the metric returns to zero.
@@ -243,7 +239,7 @@ Same as the shared section. Prefer Azure Key Vault CSI or sealed secrets for `RE
 | NAP or GPU pool autoscaler | Pending GPU pods get nodes |
 | GPU driver / device plugin | `nvidia-smi` works in the pod |
 | KEDA | Operator healthy in `keda` |
-| Helm overlays | Public or dedicated metrics scrape OK |
+| Single `values.yaml` | Metrics scrape with `DMS_TOKEN` succeeds |
 | Network | Outbound HTTPS to DMS/DDS |
 
 ---
@@ -260,7 +256,7 @@ KEDA scales pods; **GKE Cluster Autoscaler** or **Node Auto-Provisioning** adds 
 - GPU node pool (for example NVIDIA L4 / T4) with autoscaling enabled, or NAP with GPU constraints.
 - Install the [GKE GPU device plugin](https://cloud.google.com/kubernetes-engine/docs/how-to/gpus) if not already managed.
 
-Example scheduling:
+Example scheduling in the same `values.yaml`:
 
 ```yaml
 nodeSelector:
@@ -284,7 +280,7 @@ Same shared install. Ensure Workload Identity / Secret Manager bindings if you i
 
 ### 3. Prove the path
 
-1. Create backlog on DMS.
+1. Create backlog on DMS for your org.
 2. Confirm KEDA raises StatefulSet replicas.
 3. Confirm CAS/NAP adds GPU nodes for Pending pods.
 4. Confirm scale-down path (KEDA → fewer pods → underutilized nodes removed per autoscaler settings).
@@ -296,22 +292,12 @@ Same shared install. Ensure Workload Identity / Secret Manager bindings if you i
 | GPU node pool or NAP | GPU Pending pods schedule |
 | Accelerator labels / taints match values | Pods land on GPU nodes |
 | KEDA | `ScaledObject` Ready |
-| Helm `keda.dmsMetricsUrl` | Scrape succeeds from the cluster |
+| `keda.dmsMetricsUrl` + `DMS_TOKEN` | Scrape succeeds from the cluster |
 | Firewall / Private Google Access | DMS/DDS HTTPS works |
 
 ---
 
-## Public vs dedicated
-
-| Mode | Auth | When to use |
-|------|------|-------------|
-| `public` | None | Community / Auki-managed shared pool |
-| `dedicated` | Bearer `DMS_TOKEN` (org SA PAT) | Customer cluster; only that org’s backlog |
-
-Do not put a shared static token allowlist on DMS for community. Dedicated org scoping comes from Zitadel metadata on the PAT.
-
 ## Limits and follow-ups
 
-- Chart default `keda.maxReplicaCount` is **5**; set lower for cost control.
+- Chart default `keda.maxReplicaCount` is **5**; set lower in your `values.yaml` for cost control.
 - Scale-from-zero cold start includes image pull + model load — model cache PVC is a separate optimization.
-- Splatter can use the same KEDA pattern with `task_types=/splatter/colmap/v1` on a splatter Deployment/StatefulSet.
