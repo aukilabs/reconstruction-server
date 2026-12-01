@@ -2,6 +2,8 @@
 
 The Reconstruction compute node (Rust) is available on [Docker Hub](https://hub.docker.com/r/aukilabs/reconstruction-node). Both deployment options are Docker-based and still run the same Python reconstruction pipeline under the hood.
 
+For Kubernetes autoscaling with KEDA (AWS / Azure / GCP), see [auto-scale.md](auto-scale.md).
+
 ## Initial Setup
 
 1. First check that your NVIDIA driver and CUDA toolkit meet the requirements in the [Minimum Requirements](minimum-requirements.md) and update as needed:
