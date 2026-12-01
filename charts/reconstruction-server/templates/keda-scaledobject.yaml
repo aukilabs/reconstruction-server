@@ -1,14 +1,10 @@
 {{- if .Values.keda.enabled }}
 {{- $dmsUrl := required "keda.dmsMetricsUrl is required when keda.enabled" .Values.keda.dmsMetricsUrl }}
-{{- $query := list }}
-{{- if .Values.keda.modes }}
-{{- range .Values.keda.modes }}
-{{- $query = append $query (printf "mode=%s" .) }}
+{{- $mode := required "keda.mode must be set when keda.enabled (public or dedicated)" .Values.keda.mode }}
+{{- if and (ne $mode "public") (ne $mode "dedicated") }}
+{{- fail "keda.mode must be public or dedicated" }}
 {{- end }}
-{{- end }}
-{{- if not .Values.keda.modes }}
-{{- fail "keda.modes must be set when keda.enabled" }}
-{{- end }}
+{{- $query := list (printf "mode=%s" $mode) }}
 {{- range .Values.keda.taskTypes }}
 {{- $query = append $query (printf "task_types=%s" (. | urlquery)) }}
 {{- end }}
@@ -16,10 +12,10 @@
 {{- $query = append $query (printf "status=%s" .) }}
 {{- end }}
 {{- $metricsUrl := printf "%s?%s" $dmsUrl (join "&" $query) }}
-{{- $needsBearer := has "dedicated" .Values.keda.modes }}
+{{- $needsBearer := eq $mode "dedicated" }}
 {{- $useBearer := or $needsBearer .Values.keda.metricsToken .Values.keda.metricsTokenSecret.name }}
 {{- if and $needsBearer (not .Values.keda.metricsToken) (not .Values.keda.metricsTokenSecret.name) }}
-{{- fail "keda.metricsTokenSecret.name (key DMS_TOKEN) or keda.metricsToken is required when modes includes dedicated" }}
+{{- fail "keda.metricsTokenSecret.name (key DMS_TOKEN) or keda.metricsToken is required when mode is dedicated" }}
 {{- end }}
 apiVersion: keda.sh/v1alpha1
 kind: ScaledObject

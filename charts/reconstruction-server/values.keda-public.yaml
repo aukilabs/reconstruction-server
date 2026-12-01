@@ -1,7 +1,6 @@
 keda:
   enabled: true
-  modes:
-    - public
+  mode: public
   metricsToken: ""
   metricsTokenSecret:
     name: ""

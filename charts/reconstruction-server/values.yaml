@@ -21,7 +21,7 @@ reconstruction-server:
 keda:
   enabled: false
   dmsMetricsUrl: ""
-  modes: []
+  mode: ""
   taskTypes:
     - /reconstruction/local-refinement/v1
     - /reconstruction/global-refinement/v1
