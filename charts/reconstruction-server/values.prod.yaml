@@ -5,3 +5,6 @@ reconstruction-server:
   image:
     tag: v0.4.2
     pullPolicy: IfNotPresent
+
+keda:
+  maxReplicaCount: 1
