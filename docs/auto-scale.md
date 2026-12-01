@@ -83,8 +83,7 @@ resources:
 keda:
   enabled: true
   dmsMetricsUrl: https://dms.auki.network/v1/metrics
-  modes:
-    - dedicated
+  mode: dedicated
   minReplicaCount: 0
   maxReplicaCount: 3
   metricsTokenSecret:
