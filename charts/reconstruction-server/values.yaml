@@ -17,28 +17,3 @@ reconstruction-server:
     - key: "dedicated"
       value: "karpenterGPU"
       effect: "NoSchedule"
-
-  keda:
-    enabled: false
-    dmsMetricsUrl: ""
-    mode: public
-    taskTypes:
-      - /reconstruction/local-refinement/v1
-      - /reconstruction/global-refinement/v1
-    statuses:
-      - queued
-      - leased
-      - running
-    minReplicaCount: 0
-    maxReplicaCount: 5
-    targetValue: "1"
-    activationTargetValue: "0"
-    pollingInterval: 30
-    cooldownPeriod: 300
-    scaleTargetRef:
-      apiVersion: apps/v1
-      kind: StatefulSet
-      name: ""
-    metricsTokenSecret:
-      name: ""
-      key: DMS_TOKEN

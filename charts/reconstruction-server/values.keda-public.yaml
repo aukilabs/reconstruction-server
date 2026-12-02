@@ -1,7 +1,3 @@
 reconstruction-server:
   keda:
     enabled: true
-    mode: public
-    metricsTokenSecret:
-      name: ""
-      key: DMS_TOKEN

@@ -4,4 +4,3 @@ reconstruction-server:
     mode: dedicated
     metricsTokenSecret:
       name: reconstruction-server-std-0
-      key: DMS_TOKEN
