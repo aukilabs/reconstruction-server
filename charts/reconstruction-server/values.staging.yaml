@@ -1,6 +1,6 @@
 reconstruction-server:
+  replicaCount: 0
   image:
     tag: v0.4.3-rc2
-
-keda:
-  maxReplicaCount: 1
+  keda:
+    maxReplicaCount: 3

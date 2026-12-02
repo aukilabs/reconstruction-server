@@ -1,6 +1,6 @@
 reconstruction-server:
+  replicaCount: 0
   extraEnvMap:
     RUST_LOG: "debug"
-
-keda:
-  maxReplicaCount: 3
+  keda:
+    maxReplicaCount: 3
