@@ -20,10 +20,10 @@ Helm chart: [`auki/reconstruction-server`](https://github.com/aukilabs/helm-char
 
 ## How metrics work
 
-Your cluster scrapes DMS for **your org’s** dedicated backlog:
+Your cluster scrapes DMS for **your org’s** dedicated backlog (DMS also includes that org’s **public** tasks in this response):
 
 ```http
-GET /v1/metrics?mode=dedicated&include_same_org_public=true&task_types=/reconstruction/local-refinement/v1&task_types=/reconstruction/global-refinement/v1&status=queued&status=leased&status=running
+GET /v1/metrics?mode=dedicated&task_types=/reconstruction/local-refinement/v1&task_types=/reconstruction/global-refinement/v1&status=queued&status=leased&status=running
 Authorization: Bearer <org-level Zitadel SA PAT>
 ```
 
@@ -31,6 +31,7 @@ Authorization: Bearer <org-level Zitadel SA PAT>
 |------|----------|
 | Mode | `dedicated` for a client cluster |
 | Auth | Bearer org SA PAT; org = introspected `auki-api-organization` |
+| Scope | Org dedicated **and** same-org public tasks (matches dedicated claim fallback) |
 | Secret | Store the PAT in a Kubernetes Secret as `DMS_TOKEN` (same secret can hold node creds) |
 | KEDA trigger | Reads Prometheus gauge `dms_tasks_scale` (one replica per runnable task by default) |
 
@@ -57,9 +58,9 @@ Robots / `require_dedicated_task` paths stay dedicated-only (no public fallback)
 
 ### Autoscaling rules
 
-1. **Scale the backlog you care about** → ScaledObject `keda.mode` must match that job’s `mode` (wrong mode → wrong metric; scale-from-zero for that backlog will not work).
-2. **Dedicated workers + dedicated jobs** → use dedicated ScaledObject + `node_mode=dedicated` (normal dedicated path).
-3. **Dedicated workers may run same-org public tasks** (claim fallback). To **scale from zero** on that backlog too, set Helm `keda.includeSameOrgPublic: true` (DMS `include_same_org_public=true` on the dedicated metrics URL). Without it, a dedicated ScaledObject only sees dedicated tasks.
+1. **Dedicated ScaledObject** (`keda.mode: dedicated`) scales on org dedicated **and** same-org public DMS backlog (no chart/query flag).
+2. **Public ScaledObject** (`keda.mode: public`) still watches the global public metric only.
+3. **Dedicated workers** claim same-org dedicated + public; **public workers** claim public only.
 4. **Public workers cannot claim dedicated tasks.** Dedicated jobs + public-only workers → claims miss; GPUs (if scaled on the wrong pool) waste until DMS unavailable grace (`UNAVAILABLE_TASK_GRACE_SECONDS`).
 
 Example failure: dedicated jobs + dedicated ScaledObject, but pods mint **public** DDS tokens → replicas rise, claims miss, GPUs waste until grace.
@@ -114,7 +115,6 @@ keda:
   enabled: true
   dmsMetricsUrl: https://dms.auki.network/v1/metrics
   mode: dedicated
-  includeSameOrgPublic: true
   minReplicaCount: 0
   maxReplicaCount: 3
   metricsTokenSecret:
