@@ -38,23 +38,33 @@ Default reconstruction `task_types`: `/reconstruction/local-refinement/v1`, `/re
 
 ## Mode alignment (required)
 
-Job mode, KEDA `keda.mode`, and each worker’s DDS `node_mode` must be the **same** value: `public` or `dedicated`.
+KEDA and job submission still key off `public` vs `dedicated` metrics/pools. Claim rules are **not** a strict 1:1 with worker `node_mode`.
 
-| Piece | Must match |
-|-------|------------|
-| Job / estimate / create | Task `mode` |
-| ScaledObject | `keda.mode` → DMS `GET /v1/metrics?mode=…` |
-| Reconstruction pods | DDS access token claim `node_mode` |
+| Piece | Role |
+|-------|------|
+| Job / estimate / create | Task `mode` (`public` or `dedicated`) |
+| ScaledObject | `keda.mode` → DMS `GET /v1/metrics?mode=…` (scales that backlog) |
+| Reconstruction pods | DDS access token claim `node_mode` (who may claim what) |
 
-### Rules
+### Claim rules (DMS)
 
-1. **Submitting jobs for `[mode]` servers** → ScaledObject `keda.mode: [mode]` **and** reconstruction workers registered as `[mode]`.
-2. **Job mode ≠ ScaledObject mode** → autoscaling does not track that backlog (wrong metric query / wrong pool). Scale-from-zero for that job will not work as intended.
-3. **Job mode ≠ reconstruction `node_mode`** → KEDA may still scale the target StatefulSet up (if the ScaledObject watches that job’s mode), but workers **cannot claim** those tasks. GPUs stay warm until DMS unavailable grace fails the job (`UNAVAILABLE_TASK_GRACE_SECONDS`).
+| Worker `node_mode` | Can claim |
+|--------------------|-----------|
+| `public` | `public` tasks only |
+| `dedicated` | Same-org `dedicated` tasks **and** same-org `public` tasks (dedicated preferred in claim order) |
+
+Robots / `require_dedicated_task` paths stay dedicated-only (no public fallback).
+
+### Autoscaling rules
+
+1. **Scale the backlog you care about** → ScaledObject `keda.mode` must match that job’s `mode` (wrong mode → wrong metric; scale-from-zero for that backlog will not work).
+2. **Dedicated workers + dedicated jobs** → use dedicated ScaledObject + `node_mode=dedicated` (normal dedicated path).
+3. **Dedicated workers may still run same-org public tasks** once pods are up (claim fallback). That does **not** make a dedicated ScaledObject track the **public** metric — public scale-from-zero still needs a public ScaledObject (or other public capacity).
+4. **Public workers cannot claim dedicated tasks.** Dedicated jobs + public-only workers → claims miss; GPUs (if scaled on the wrong pool) waste until DMS unavailable grace (`UNAVAILABLE_TASK_GRACE_SECONDS`).
 
 Example failure: dedicated jobs + dedicated ScaledObject, but pods mint **public** DDS tokens → replicas rise, claims miss, GPUs waste until grace.
 
-Public and dedicated are separate pools: use matching overlays (`values.keda-public.yaml` / `values.keda-dedicated.yaml`) and matching node registration.
+Use matching overlays for the pool you scale (`values.keda-public.yaml` / `values.keda-dedicated.yaml`) and register workers with the `node_mode` that matches who should take that backlog (dedicated workers can also absorb same-org public work).
 
 ## Prerequisites (all clouds)
 
