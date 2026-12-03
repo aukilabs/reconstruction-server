@@ -23,7 +23,7 @@ Helm chart: [`auki/reconstruction-server`](https://github.com/aukilabs/helm-char
 Your cluster scrapes DMS for **your org’s** dedicated backlog:
 
 ```http
-GET /v1/metrics?mode=dedicated&task_types=/reconstruction/local-refinement/v1&task_types=/reconstruction/global-refinement/v1&status=queued&status=leased&status=running
+GET /v1/metrics?mode=dedicated&include_same_org_public=true&task_types=/reconstruction/local-refinement/v1&task_types=/reconstruction/global-refinement/v1&status=queued&status=leased&status=running
 Authorization: Bearer <org-level Zitadel SA PAT>
 ```
 
@@ -59,7 +59,7 @@ Robots / `require_dedicated_task` paths stay dedicated-only (no public fallback)
 
 1. **Scale the backlog you care about** → ScaledObject `keda.mode` must match that job’s `mode` (wrong mode → wrong metric; scale-from-zero for that backlog will not work).
 2. **Dedicated workers + dedicated jobs** → use dedicated ScaledObject + `node_mode=dedicated` (normal dedicated path).
-3. **Dedicated workers may still run same-org public tasks** once pods are up (claim fallback). That does **not** make a dedicated ScaledObject track the **public** metric — public scale-from-zero still needs a public ScaledObject (or other public capacity).
+3. **Dedicated workers may run same-org public tasks** (claim fallback). To **scale from zero** on that backlog too, set Helm `keda.includeSameOrgPublic: true` (DMS `include_same_org_public=true` on the dedicated metrics URL). Without it, a dedicated ScaledObject only sees dedicated tasks.
 4. **Public workers cannot claim dedicated tasks.** Dedicated jobs + public-only workers → claims miss; GPUs (if scaled on the wrong pool) waste until DMS unavailable grace (`UNAVAILABLE_TASK_GRACE_SECONDS`).
 
 Example failure: dedicated jobs + dedicated ScaledObject, but pods mint **public** DDS tokens → replicas rise, claims miss, GPUs waste until grace.
@@ -114,6 +114,7 @@ keda:
   enabled: true
   dmsMetricsUrl: https://dms.auki.network/v1/metrics
   mode: dedicated
+  includeSameOrgPublic: true
   minReplicaCount: 0
   maxReplicaCount: 3
   metricsTokenSecret:
