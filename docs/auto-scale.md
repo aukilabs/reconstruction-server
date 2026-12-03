@@ -36,6 +36,26 @@ Authorization: Bearer <org-level Zitadel SA PAT>
 
 Default reconstruction `task_types`: `/reconstruction/local-refinement/v1`, `/reconstruction/global-refinement/v1`.
 
+## Mode alignment (required)
+
+Job mode, KEDA `keda.mode`, and each worker’s DDS `node_mode` must be the **same** value: `public` or `dedicated`.
+
+| Piece | Must match |
+|-------|------------|
+| Job / estimate / create | Task `mode` |
+| ScaledObject | `keda.mode` → DMS `GET /v1/metrics?mode=…` |
+| Reconstruction pods | DDS access token claim `node_mode` |
+
+### Rules
+
+1. **Submitting jobs for `[mode]` servers** → ScaledObject `keda.mode: [mode]` **and** reconstruction workers registered as `[mode]`.
+2. **Job mode ≠ ScaledObject mode** → autoscaling does not track that backlog (wrong metric query / wrong pool). Scale-from-zero for that job will not work as intended.
+3. **Job mode ≠ reconstruction `node_mode`** → KEDA may still scale the target StatefulSet up (if the ScaledObject watches that job’s mode), but workers **cannot claim** those tasks. GPUs stay warm until DMS unavailable grace fails the job (`UNAVAILABLE_TASK_GRACE_SECONDS`).
+
+Example failure: dedicated jobs + dedicated ScaledObject, but pods mint **public** DDS tokens → replicas rise, claims miss, GPUs waste until grace.
+
+Public and dedicated are separate pools: use matching overlays (`values.keda-public.yaml` / `values.keda-dedicated.yaml`) and matching node registration.
+
 ## Prerequisites (all clouds)
 
 1. Kubernetes cluster with NVIDIA device plugin (or cloud GPU add-on) so pods can request `nvidia.com/gpu: 1`.
