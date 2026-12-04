@@ -2,9 +2,9 @@
 
 The Reconstruction compute node (Rust) is available on [Docker Hub](https://hub.docker.com/r/aukilabs/reconstruction-node). Both deployment options are Docker-based and still run the same Python reconstruction pipeline under the hood.
 
-## Kubernetes (Helm + KEDA)
+## Kubernetes (HPA)
 
-For cluster install and autoscaling on AWS / Azure / GCP, see **[auto-scale.md](auto-scale.md)**. Use Helm chart `auki/reconstruction-server` **0.5.1+**.
+See [auto-scale.md](auto-scale.md).
 
 ## Initial Setup
 
