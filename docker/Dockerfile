@@ -40,6 +40,7 @@ COPY cpp /app/cpp
 COPY config /app/config
 COPY CMakeLists.txt pyproject.toml /app/
 COPY docker/start_sshd.sh /app/scripts/start_sshd.sh
+COPY docker/prefetch_model_weights.py /app/scripts/prefetch_model_weights.py
 
 RUN chmod -R 755 /app/reconstruction /app/cpp /app/scripts
 
@@ -53,6 +54,10 @@ RUN set -eux; \
     mkdir -p /app/jobs; \
     chown -R "$USERNAME:$USERNAME" /app/jobs
 
+# Use the service user's Torch cache at build time and runtime.
+ENV HOME=/home/$USERNAME
+ENV TORCH_HOME=/home/$USERNAME/.cache/torch
+
 RUN install -d -o "$USERNAME" -g "$USERNAME" "/home/$USERNAME/.cache/torch/hub" && \
     printf '%s\n' gmberton_EigenPlaces gmberton_cosplace > "/home/$USERNAME/.cache/torch/hub/trusted_list" && \
     chown "$USERNAME:$USERNAME" "/home/$USERNAME/.cache/torch/hub/trusted_list"
@@ -64,5 +69,8 @@ USER $USERNAME
 
 # Copy Rust binary from builder
 COPY --from=rust-build /app/target/release/compute-node /app/compute-node
+
+# Download HLOC checkpoints as the runtime user; do not run inference or compile.
+RUN python3 /app/scripts/prefetch_model_weights.py
 
 ENTRYPOINT ["/app/entrypoint.sh"]
