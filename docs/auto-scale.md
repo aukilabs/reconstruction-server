@@ -325,7 +325,7 @@ kubectl logs -n keda -l app=keda-operator --tail=100
 
 KEDA scales pods; **GKE Cluster Autoscaler** (or **Node Auto-Provisioning**) adds GPU node group capacity.
 
-Use **GKE Standard + a GPU node pool** for this chart. Autopilot GPU rules differ; treat Autopilot as advanced / ask Auki before relying on it.
+Use **GKE Standard + a GPU node pool** for this chart. GKE Autopilot has different GPU rules and is not covered here.
 
 ### 1. Cluster pieces
 
