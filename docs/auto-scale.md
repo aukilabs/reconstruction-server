@@ -18,19 +18,29 @@ flowchart LR
 
 Helm chart: [`auki/reconstruction-server`](https://github.com/aukilabs/helm-charts/tree/main/charts/reconstruction-server) on [charts.aukiverse.com](https://charts.aukiverse.com). Put all settings in **one** `values.yaml`. Autoscaling is off until you set `keda.enabled: true`.
 
+## Who provides what
+
+| You (client DevOps) | Auki |
+|---------------------|------|
+| Kubernetes cluster, GPU node autoscaler, KEDA, Helm values | Org-level **DMS metrics token** (`DMS_TOKEN`) for dedicated ScaledObjects |
+| Node registration secrets (`REG_SECRET`, `SECP256K1_PRIVHEX`) via [Posemesh Console](https://console.auki.network/) — see [deployment.md](deployment.md) | DMS/DDS endpoints already hosted (`dms.auki.network`, `dds.auki.network`) |
+| Outbound HTTPS from the cluster to DMS/DDS | Help validating metrics scrape / mode alignment if scale does not move |
+
+**Dedicated recon servers:** do **not** mint the metrics PAT yourself. Ask your Auki Labs contact for an org-level DMS metrics token (Zitadel service-account PAT bound to your org). Store it only in a Kubernetes Secret as `DMS_TOKEN`.
+
 ## How metrics work
 
 Your cluster scrapes DMS for **your org’s** dedicated backlog (DMS also includes that org’s **public** tasks in this response):
 
 ```http
 GET /v1/metrics?mode=dedicated&task_types=/reconstruction/local-refinement/v1&task_types=/reconstruction/global-refinement/v1&status=queued&status=leased&status=running
-Authorization: Bearer <org-level Zitadel SA PAT>
+Authorization: Bearer <DMS_TOKEN from Auki>
 ```
 
 | Rule | Behavior |
 |------|----------|
 | Mode | `dedicated` for a client cluster |
-| Auth | Bearer org SA PAT; org = introspected `auki-api-organization` |
+| Auth | Bearer org SA PAT from Auki; org = introspected `auki-api-organization` |
 | Scope | Org dedicated **and** same-org public tasks (matches dedicated claim fallback) |
 | Secret | Store the PAT in a Kubernetes Secret as `DMS_TOKEN` (same secret can hold node creds) |
 | KEDA trigger | Reads Prometheus gauge `dms_tasks_scale` (one replica per runnable task by default) |
@@ -87,7 +97,7 @@ helm repo update
 
 4. Node registration secrets for each ordinal you may scale to (`REG_SECRET`, `SECP256K1_PRIVHEX`) via chart `secretPool` (see [deployment.md](deployment.md) and the chart README). Chart defaults: `replicaCount: 0`, `secretPool.size: 0`. Set `keda.maxReplicaCount` to the same value as `secretPool.size`.
 
-5. DMS reachable from the cluster (`https://dms.auki.network/v1/metrics`). Mint an org SA PAT and store it as `DMS_TOKEN` on a Secret KEDA can read.
+5. DMS reachable from the cluster (`https://dms.auki.network/v1/metrics`). **Ask Auki** for the org DMS metrics token; store it as `DMS_TOKEN` on a Secret KEDA can read (see **Who provides what**).
 
 ## Your values.yaml
 
@@ -229,15 +239,39 @@ KEDA scales pods; **AKS Node Auto-Provisioning (NAP)** (or a GPU node pool + clu
 
 ### 1. Cluster pieces
 
-- AKS with NAP enabled, or a dedicated GPU node pool with autoscaling.
-- NVIDIA device plugin / AKS GPU support for your SKU (for example `Standard_NC*` / `Standard_ND*`).
-- Optional taint on the GPU pool; mirror it in the same `values.yaml` via `tolerations` / `nodeSelector`.
+Prefer one of:
 
-Example additions for an AKS GPU pool:
+| Path | When to use |
+|------|-------------|
+| **GPU node pool + cluster autoscaler** | Simplest; you pick SKU and min/max |
+| **NAP** | AKS manages SKU choice; still need GPU-capable NAP profile |
+
+**GPU node pool sketch** (adjust RG, cluster, SKU, and region quotas):
+
+```bash
+# Confirm GPU quota in the subscription/region first (NC/ND family).
+az aks nodepool add \
+  --resource-group <rg> \
+  --cluster-name <cluster> \
+  --name gpurecon \
+  --node-count 0 \
+  --enable-cluster-autoscaler \
+  --min-count 0 \
+  --max-count 3 \
+  --node-vm-size Standard_NC4as_T4_v3 \
+  --node-taints sku=gpu:NoSchedule \
+  --labels sku=gpu \
+  --mode User
+```
+
+Enable the NVIDIA device plugin / AKS GPU support for that SKU
+([AKS GPU docs](https://learn.microsoft.com/en-us/azure/aks/gpu-cluster)).
+
+Mirror the pool labels/taints in the **same** `values.yaml`:
 
 ```yaml
 nodeSelector:
-  agents.azure.com/sku: gpu
+  sku: gpu
 
 tolerations:
   - key: sku
@@ -251,25 +285,43 @@ resources:
     nvidia.com/gpu: 1
 ```
 
+If you use **NAP** instead of a fixed pool: enable NAP on the cluster, allow GPU SKUs in the NAP profile, and keep the same `resources` / tolerations so Pending GPU pods still land on NAP-provisioned nodes.
+
+Network: allow egress HTTPS from the reconstruction namespace (and KEDA) to `dms.auki.network` and `dds.auki.network`.
+
 ### 2. Install KEDA + recon chart
 
-Same as the shared section. Prefer Azure Key Vault CSI or sealed secrets for `REG_SECRET` / `SECP256K1_PRIVHEX` / `DMS_TOKEN` instead of plain literals in Git.
+1. Ask Auki for `DMS_TOKEN` (dedicated metrics).
+2. Create Console node secrets per ordinal ([deployment.md](deployment.md)).
+3. Follow **Prerequisites** and **Your values.yaml** above (`keda.mode: dedicated`).
+4. Prefer Azure Key Vault CSI or sealed secrets for `REG_SECRET` / `SECP256K1_PRIVHEX` / `DMS_TOKEN` instead of plain literals in Git.
 
 ### 3. Prove the path
 
-1. Drive your org’s dedicated DMS backlog.
-2. Watch `kubectl get scaledobject,hpa,pods -n reconstruction`.
-3. Confirm NAP / node pool scales out when pods are Pending on `nvidia.com/gpu`.
-4. Confirm scale-in after cooldown when the metric returns to zero.
+```bash
+# Metrics scrape (replace TOKEN); expect dms_tasks_scale in the body when backlog exists.
+curl -sS -H "Authorization: Bearer $DMS_TOKEN" \
+  'https://dms.auki.network/v1/metrics?mode=dedicated&task_types=/reconstruction/local-refinement/v1&task_types=/reconstruction/global-refinement/v1&status=queued&status=leased&status=running'
+
+kubectl get scaledobject,hpa,pods,nodes -n reconstruction -o wide
+kubectl describe scaledobject -n reconstruction
+kubectl logs -n keda -l app=keda-operator --tail=100
+```
+
+1. Submit **dedicated** reconstruction jobs for your org so DMS backlog > 0.
+2. Confirm ScaledObject / HPA desired replicas increase, then pods go Pending on `nvidia.com/gpu`.
+3. Confirm the GPU pool / NAP adds nodes and pods become Running.
+4. Confirm scale-in after KEDA cooldown when the metric returns to zero (nodes drain per autoscaler settings).
 
 ### Azure checklist
 
 | Step | Done when |
 |------|-----------|
-| NAP or GPU pool autoscaler | Pending GPU pods get nodes |
-| GPU driver / device plugin | `nvidia-smi` works in the pod |
-| KEDA | Operator healthy in `keda` |
-| Single `values.yaml` | Metrics scrape with `DMS_TOKEN` succeeds |
+| GPU quota + pool or NAP | `az aks nodepool list` shows autoscaling GPU pool (or NAP ready) |
+| Device plugin | `kubectl describe node` shows `nvidia.com/gpu` allocatable |
+| `DMS_TOKEN` from Auki | Manual `curl` to `/v1/metrics` returns 200 |
+| KEDA + Helm | `ScaledObject` Ready; replicas track backlog |
+| Mode alignment | Workers registered `dedicated`; jobs submitted `dedicated` |
 | Network | Outbound HTTPS to DMS/DDS |
 
 ---
@@ -278,15 +330,32 @@ Same as the shared section. Prefer Azure Key Vault CSI or sealed secrets for `RE
 
 ### Goal
 
-KEDA scales pods; **GKE Cluster Autoscaler** or **Node Auto-Provisioning** adds GPU node group capacity.
+KEDA scales pods; **GKE Cluster Autoscaler** (or **Node Auto-Provisioning**) adds GPU node group capacity.
+
+Use **GKE Standard + a GPU node pool** for this chart. Autopilot GPU rules differ; treat Autopilot as advanced / ask Auki before relying on it.
 
 ### 1. Cluster pieces
 
-- GKE Standard or Autopilot (GPU rules differ — Standard + GPU node pool is the usual path for this chart).
-- GPU node pool (for example NVIDIA L4 / T4) with autoscaling enabled, or NAP with GPU constraints.
-- Install the [GKE GPU device plugin](https://cloud.google.com/kubernetes-engine/docs/how-to/gpus) if not already managed.
+1. Ensure GPU quota (for example NVIDIA L4 / T4) in the project/region.
+2. Create an autoscaling GPU node pool (min 0):
 
-Example scheduling in the same `values.yaml`:
+```bash
+gcloud container node-pools create gpu-recon \
+  --cluster <cluster> \
+  --region <region> \
+  --machine-type g2-standard-8 \
+  --accelerator type=nvidia-l4,count=1,gpu-driver-version=default \
+  --num-nodes 0 \
+  --enable-autoscaling \
+  --min-nodes 0 \
+  --max-nodes 3 \
+  --node-taints nvidia.com/gpu=present:NoSchedule \
+  --spot
+```
+
+Adjust machine type / accelerator to your SKU. Follow [GKE GPU setup](https://cloud.google.com/kubernetes-engine/docs/how-to/gpus) if the driver DaemonSet is not already managed.
+
+Mirror scheduling in the **same** `values.yaml`:
 
 ```yaml
 nodeSelector:
@@ -304,26 +373,43 @@ resources:
     nvidia.com/gpu: 1
 ```
 
+If you use **NAP** instead: enable Node Auto-Provisioning with GPU constraints that can satisfy `nvidia.com/gpu: 1`, and keep the same pod `resources` / tolerations.
+
+Firewall / Private Google Access: allow HTTPS from node/pod CIDRs to public DMS/DDS (or your Private Service Connect path if Auki provided one).
+
 ### 2. Install KEDA + recon chart
 
-Same shared install. Ensure Workload Identity / Secret Manager bindings if you inject node credentials that way.
+1. Ask Auki for `DMS_TOKEN` (dedicated metrics).
+2. Create Console node secrets per ordinal ([deployment.md](deployment.md)).
+3. Follow **Prerequisites** and **Your values.yaml** (`keda.mode: dedicated`).
+4. Optional: inject secrets via Secret Manager + Workload Identity instead of literal `kubectl create secret`.
 
 ### 3. Prove the path
 
-1. Create backlog on DMS for your org.
-2. Confirm KEDA raises StatefulSet replicas.
-3. Confirm CAS/NAP adds GPU nodes for Pending pods.
-4. Confirm scale-down path (KEDA → fewer pods → underutilized nodes removed per autoscaler settings).
+```bash
+curl -sS -H "Authorization: Bearer $DMS_TOKEN" \
+  'https://dms.auki.network/v1/metrics?mode=dedicated&task_types=/reconstruction/local-refinement/v1&task_types=/reconstruction/global-refinement/v1&status=queued&status=leased&status=running'
+
+kubectl get scaledobject,hpa,pods,nodes -n reconstruction -o wide
+kubectl describe scaledobject -n reconstruction
+kubectl logs -n keda -l app=keda-operator --tail=100
+```
+
+1. Create **dedicated** backlog on DMS for your org.
+2. Confirm KEDA raises StatefulSet replicas → Pending GPU pods.
+3. Confirm CAS/NAP adds GPU nodes and pods become Running.
+4. Confirm scale-down (KEDA → fewer pods → underutilized nodes removed).
 
 ### GCP checklist
 
 | Step | Done when |
 |------|-----------|
-| GPU node pool or NAP | GPU Pending pods schedule |
+| GPU quota + node pool or NAP | Pool autoscales 0→N; `nvidia.com/gpu` allocatable |
 | Accelerator labels / taints match values | Pods land on GPU nodes |
-| KEDA | `ScaledObject` Ready |
-| `keda.dmsMetricsUrl` + `DMS_TOKEN` | Scrape succeeds from the cluster |
-| Firewall / Private Google Access | DMS/DDS HTTPS works |
+| `DMS_TOKEN` from Auki | Manual `curl` to `/v1/metrics` returns 200 |
+| KEDA + Helm | `ScaledObject` Ready; replicas track backlog |
+| Mode alignment | Workers `dedicated`; jobs `dedicated` |
+| Egress | DMS/DDS HTTPS works from pods |
 
 ---
 
