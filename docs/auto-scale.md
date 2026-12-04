@@ -368,7 +368,7 @@ resources:
 
 If you use **NAP** instead: enable Node Auto-Provisioning with GPU constraints that can satisfy `nvidia.com/gpu: 1`, and keep the same pod `resources` / tolerations.
 
-Firewall / Private Google Access: allow HTTPS from node/pod CIDRs to public DMS/DDS (or your Private Service Connect path if Auki provided one).
+Firewall / Private Google Access: allow HTTPS from node/pod CIDRs to public DMS/DDS.
 
 ### 2. Install KEDA + recon chart
 
