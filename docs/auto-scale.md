@@ -16,7 +16,7 @@ flowchart LR
 | KEDA | Scales pod replicas from that metric |
 | Cloud | Provisions GPU nodes when pods are Pending (Karpenter / NAP / CAS) |
 
-Helm chart: [`auki/reconstruction-server`](https://github.com/aukilabs/helm-charts/tree/main/charts/reconstruction-server) on [charts.aukiverse.com](https://charts.aukiverse.com). Put all settings in **one** `values.yaml`. Autoscaling is off until you set `keda.enabled: true`.
+Helm chart: [`auki/reconstruction-server`](https://github.com/aukilabs/helm-charts/tree/main/charts/reconstruction-server) **0.5.1+** on [charts.aukiverse.com](https://charts.aukiverse.com). Put KEDA settings in the **same** `values.yaml` as the rest of the release. Autoscaling is off until you set `keda.enabled: true`.
 
 ## Who provides what
 
@@ -88,64 +88,57 @@ helm repo update
 helm upgrade --install keda kedacore/keda --namespace keda --create-namespace
 ```
 
-3. Helm chart repo:
+3. Helm chart repo and **chart version 0.5.1** (KEDA support):
 
 ```bash
 helm repo add auki https://charts.aukiverse.com
 helm repo update
+helm search repo auki/reconstruction-server --versions | head
 ```
 
-4. Node registration secrets for each ordinal you may scale to (`REG_SECRET`, `SECP256K1_PRIVHEX`) via chart `secretPool` (see [deployment.md](deployment.md) and the chart README). Chart defaults: `replicaCount: 0`, `secretPool.size: 0`. Set `keda.maxReplicaCount` to the same value as `secretPool.size`.
+4. Existing release already has `secretPool` sized for the max replicas you want (chart requires `secretPool.enabled` when KEDA is on). Node registration secrets: [deployment.md](deployment.md) and the [chart README](https://github.com/aukilabs/helm-charts/tree/main/charts/reconstruction-server). Leave `replicaCount` / pool defaults alone except raising `secretPool.size` when you need more capacity.
 
 5. DMS reachable from the cluster (`https://dms.auki.network/v1/metrics`). **Ask Auki** for the org DMS metrics token; store it as `DMS_TOKEN` on a Secret KEDA can read (see **Who provides what**).
 
-## Your values.yaml
+Do **not** set `extraEnvMap` `DMS_BASE_URL` / `DDS_BASE_URL` for production — the node already defaults to `https://dms.auki.network/v1` and `https://dds.auki.network`. Use `extraEnvMap` only to point at non-prod endpoints.
 
-Use a **single** values file for the release. Example:
+## Your values.yaml (KEDA delta only)
+
+Assume the release already matches chart **0.5.1** defaults (including `secretPool` for your nodes). Add only the KEDA keys you must change. Do **not** restate chart defaults such as `keda.dmsMetricsUrl`, `keda.metricsTokenSecret.key` (`DMS_TOKEN`), or `minReplicaCount: 0`.
+
+**Dedicated** client pool:
 
 ```yaml
-replicaCount: 0
-
-secretPool:
-  enabled: true
-  size: 3
-  namePrefix: reconstruction-server-std-
-
-extraEnvMap:
-  DMS_BASE_URL: https://dms.auki.network/v1
-  DDS_BASE_URL: https://dds.auki.network
-
-resources:
-  limits:
-    nvidia.com/gpu: 1
-  requests:
-    nvidia.com/gpu: 1
-
 keda:
   enabled: true
-  dmsMetricsUrl: https://dms.auki.network/v1/metrics
   mode: dedicated
-  minReplicaCount: 0
+  # Optional: omit to let the chart use secretPool.size when maxReplicaCount is 0
   maxReplicaCount: 3
   metricsTokenSecret:
-    name: reconstruction-server-std-0
-    key: DMS_TOKEN
+    name: reconstruction-server-dms-token
 ```
 
-Create secrets before install (one per ordinal you may scale to). Include `DMS_TOKEN` on the secret named in `keda.metricsTokenSecret.name`:
+**Public** pool (chart default `mode` is already `public`):
+
+```yaml
+keda:
+  enabled: true
+  # maxReplicaCount: N   # optional; 0 → secretPool.size
+```
+
+Create the metrics secret before upgrade (dedicated only). Prefer a **separate** Secret from the per-ordinal pool secrets:
 
 ```bash
-kubectl create secret generic reconstruction-server-std-0 \
-  --from-literal=REG_SECRET='...' \
-  --from-literal=SECP256K1_PRIVHEX='...' \
+kubectl create secret generic reconstruction-server-dms-token \
   --from-literal=DMS_TOKEN='...' \
   --namespace reconstruction
 ```
 
-Install with that one file:
+Install / upgrade on chart **0.5.1**:
 
 ```bash
 helm upgrade --install reconstruction-server auki/reconstruction-server \
+  --version 0.5.1 \
   -f values.yaml \
   --namespace reconstruction --create-namespace
 ```
@@ -415,5 +408,5 @@ kubectl logs -n keda -l app=keda-operator --tail=100
 
 ## Limits and follow-ups
 
-- Chart default `secretPool.size` / `keda.maxReplicaCount` are **0**; set both to the same positive size when enabling the pool / KEDA.
+- Requires chart **0.5.1+**. Chart default `secretPool.size` / `keda.maxReplicaCount` are **0**; raise pool size for capacity, then enable KEDA (max `0` falls back to `secretPool.size`).
 - Scale-from-zero cold start includes image pull + model load — model cache PVC is a separate optimization.
