@@ -1,6 +1,8 @@
 reconstruction-server:
   replicaCount: 0
   extraEnvMap:
+    HOME: "/home/reconstruction-server"
+    TORCH_HOME: "/home/reconstruction-server/.cache/torch"
     RUST_LOG: "debug"
   keda:
     maxReplicaCount: 3
