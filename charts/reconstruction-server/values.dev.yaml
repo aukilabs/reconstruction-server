@@ -1,4 +1,5 @@
 reconstruction-server:
+  initializeTorchCache: true
   replicaCount: 0
   extraEnvMap:
     HOME: "/home/reconstruction-server"
